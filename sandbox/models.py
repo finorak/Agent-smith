@@ -37,9 +37,29 @@ class SandboxConfig(BaseModel):
         default_factory=lambda: ["/testbed", "/tmp/agent"]
     )
     max_execution_time_seconds: int = 30
-    max_memory_mb: int = 512
+    max_memory_mb: int = 50
 
 
 class SandboxError(Exception):
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+
+
+class FinalAnswer(Exception):
+    def __init__(self, answer: str) -> None:
+        self.answer = answer
+
+
+class PathNotAllowed(Exception):
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+
+
+class ToolError(Exception):
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+
+
+class CodeEmpty(Exception):
     def __init__(self, *args: object) -> None:
         super().__init__(*args)
