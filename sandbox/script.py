@@ -7,6 +7,7 @@ import builtins
 from typing import Any
 import os
 import socket as _socket
+import sys
 
 socket_path: str = __IPC_PATH__
 
@@ -14,8 +15,13 @@ def send_request(tool_name: str, kwargs) -> Any:
     # logic to send request to host goes here
     request: dict[str, Any] = {
         "name": tool_name,
-        "args": kwargs
+        "args": kwargs,
+        'reponse': None
     }
+    # Quiting because we already found all the value we need.
+    if request['name'] == 'final_answer':
+        print(request)
+        sys.exit(0)
     with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as client:
         client.connect(socket_path)
 
@@ -23,12 +29,15 @@ def send_request(tool_name: str, kwargs) -> Any:
 
         client.sendall(encoded_data.encode("utf-8"))
         response = client.recv(1024)
-        # print(f"Host replied: {response.decode()}")
-
         client.close()
-    response_value: Any = response.decode() 
+    response_value: Any = response.decode()
     try:
-        return ast.literal_eval(response_value)
+        filtered_data = json.loads(response.decode())
+    except Exception:
+        filtered_data = response.decode()
+    response_value: Any = filtered_data
+    try:
+        return ast.literal_eval(response_value['response'])
     except Exception:
         return response_value
 
@@ -139,7 +148,10 @@ def _setup_import_logger():
         if frame.f_code.co_filename == "<user_code>":
             if name not in seen:
                 seen.add(name)
-                print(f"\n__SANDBOXIMPORT__:{name}", file=_sys.stderr, flush=True)
+                print(
+                    f"\\n__SANDBOXIMPORT__:{name}\\n",
+                    file=_sys.stderr, flush=True
+                )
 
         return orig_import(name, globals, locals, fromlist, level)
 
@@ -147,11 +159,7 @@ def _setup_import_logger():
 
 _setup_import_logger()
 
-exec(compile(
-    USER_CODE,
-    "<user_code>",
-    "exec"
-))
+exec(USER_CODE, "<user_code>", "exec")
 """
 
     return code_stream.replace("USER_CODE", repr(code))

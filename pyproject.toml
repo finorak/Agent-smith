@@ -33,4 +33,4 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["sandbox"]
 # ovaina @ tokony ho izy any aorina any
-only-include = ["sandbox", "http_.py", "stdio_.py", "server.py"]
+only-include = ["sandbox"]

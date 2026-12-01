@@ -1,46 +1,34 @@
-import asyncio
-import subprocess
+# TODO: store the tool agent in the appropriate files
+# `mcp_tools_mbpp` and `mcp_tools_swebench` but for
+# now, this is for test only.
+
+
 import sys
 from argparse import Namespace
 
-from http_ import expose_tool, http_server
+from sandbox.models import FinalAnswer
 
+# from .client_cli import expose_tools, tool_caller
 from .app import Sandbox
-from .utils import build_tool_wrapper, get_template_from_input, parse_argument
+from .utils import get_template_from_input, parse_argument
 
 
 def main() -> None:
+    app = Sandbox()
     args: Namespace = parse_argument()
+    app = Sandbox(
+        **get_template_from_input(args.template),
+        mcp_url=args.mcp_server,
+        mcp_stdio=args.mcp_stdio
+    )
     try:
-        tool_wrappers: dict[str, str] = {}
-        if args.mcp_server:
-            tools = asyncio.run(expose_tool(args.mcp_server))
-            tool_wrappers = build_tool_wrapper(tools)
-        app = Sandbox(
-            **get_template_from_input(args.template),
-            wrappers=tool_wrappers,
-            mcp_url=args.mcp_server,
-            tool_caller=http_server,
-        )
-        feedback = app.execute("""
-import time
-
-data = []
-chunk_mb = 10
-
-print("Starting memory allocation...")
-while True:
-    # Allocate 50 MB of actual memory (bytearray forces physical RAM usage)
-    chunk = bytearray(b"x" * (chunk_mb * 1024 * 1024))
-    chunk[0] = 1
-    chunk[-1] = 1
-    data.append(chunk)
-    print(f"Allocated ~{len(data) * chunk_mb} MB")
-    time.sleep(5)
-""")
+        feedback = app.run()
         print(feedback)
-    except subprocess.SubprocessError as e:
+    except FinalAnswer as e:
+        print("final_answer:", e.answer)
+    except Exception as e:
         print(e, file=sys.stderr)
+    app.cleanup()
 
 
 if __name__ == "__main__":

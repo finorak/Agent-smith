@@ -1,22 +1,17 @@
 SANDOX := sandbox
-PYTHON_IMAGE := python:3.13-slim
 
-SERVER_TYPE ?= "http"
+MCP_TOOLS ?= "http"
 
 UV := uv
 
-docker-pull:
-	docker pull $(PYTHON_IMAGE)
-
-install: docker-pull
+install:
 	$(UV) sync
 
 run-sandbox:
-	mkdir -p /tmp/ipc_socket
-	@if [ "$(SERVER_TYPE)" = "http" ]; then \
-		$(UV) run $(SANDOX) --mcp-server 'http://localhost:8000/mcp'; \
+	@if [ "$(MCP_TOOLS)" = "http" ]; then \
+		$(UV) run $(SANDOX) --mcp-server "http://localhost:8000/mcp"; \
 	else \
-		$(UV) run $(SANDOX) --mcp-stdio 'python $(SERVER_TYPE)'; \
+		$(UV) run $(SANDOX) --mcp-stdio "$(MCP_TOOLS)"; \
 	fi
 
 debug:
@@ -38,4 +33,4 @@ fclean: clean
 
 re: fclean install
 
-.PHONY := install run-sandbox debug clean fclean docker-pull
+.PHONY := install run-sandbox debug clean fclean

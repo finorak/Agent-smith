@@ -6,12 +6,14 @@ import socket
 import subprocess
 import threading
 from collections.abc import Callable
+
+# from functools import wraps
 from typing import Any
 
 from mcp import Tool
 
 from .models import FinalAnswer
-from .settings import HOST_SOCKET_PATH, SANDBOX_CONTAINER
+from .settings import DATA_FILE, HOST_SOCKET_PATH, SANDBOX_CONTAINER
 
 
 def parse_argument() -> argparse.Namespace:
@@ -43,11 +45,11 @@ def get_template_from_input(file_name: str) -> dict[str, Any]:
     return data
 
 
-def build_tool_wrapper(tool_results: list[Tool | str]) -> dict[str, str]:
+def build_tool_wrapper(tool_results: list[Tool]) -> dict[str, str]:
     tool_wrapper: dict[str, str] = {}
     for tool in tool_results:
         if isinstance(tool, Tool):
-            tool_name: str = tool.name
+            tool_name: str = tool.name  # type: ignore
         else:
             tool_name = tool
         wrapper: str = f"""
@@ -56,28 +58,17 @@ def {tool_name}(**kwargs):
         """
         tool_wrapper[tool_name] = wrapper
     tool_wrapper["final_answer"] = """\\
-def final_answer(**kwargs):
-    return send_request("final_answer", kwargs)
+def final_answer(answer):
+    return send_request("final_answer", {"answer": answer})
     """
     return tool_wrapper
-
-
-def cleanup(*arg: Any, **kwarg: Any) -> None:
-    subprocess.run(
-        ["docker", "stop", SANDBOX_CONTAINER], check=False, capture_output=True
-    )
-    process: subprocess.Popen = kwarg["process"]
-    process.terminate()
-    try:
-        process.wait(5)
-    except subprocess.TimeoutExpired:
-        process.kill()
 
 
 def handle_connection(
     conn: socket.socket,
     handle_state: Callable,
     mcp_url: str,
+    mcp_stdio: str,
     tool_caller: Any,
 ) -> None:
     with conn.makefile("r", encoding="utf-8") as reader:
@@ -85,9 +76,21 @@ def handle_connection(
             if not handle_state():
                 break
             request = json.loads(line.strip())
-            if request["name"] == "final_answer":
-                raise FinalAnswer(request["args"])
-            mcp_result = asyncio.run(tool_caller(server_url=mcp_url, request=request))
+            if mcp_stdio:
+                mcp_result = asyncio.run(
+                    tool_caller(
+                        mcp_stdio=mcp_stdio,
+                        server_url=mcp_url,
+                        request=request
+                    )
+                )
+            else:
+                mcp_result = asyncio.run(
+                    tool_caller(
+                        server_url=mcp_url,
+                        request=request
+                    )
+                )
             conn.sendall((json.dumps(mcp_result) + "\n").encode("utf-8"))
 
 
@@ -95,6 +98,7 @@ def connection_handler(
     handle_state: Callable,
     mcp_url: str,
     tool_caller: Any,
+    mcp_stdio: str,
     event_start: threading.Event,
 ) -> None:
     """Handle connection between client and server over mcp.
@@ -125,7 +129,28 @@ with the mcp server as the docker call for an mcp tool
                 except socket.timeout:
                     continue
                 with conn:
-                    handle_connection(conn, handle_state, mcp_url, tool_caller)
+                    handle_connection(conn, handle_state, mcp_url, mcp_stdio, tool_caller)
     finally:
         if os.path.exists(HOST_SOCKET_PATH):
             os.remove(HOST_SOCKET_PATH)
+
+
+def cleanup(process: Any) -> None:
+    subprocess.run(
+        ["docker", "stop", SANDBOX_CONTAINER], check=False, capture_output=True
+    )
+    subprocess.run(
+        ["docker", "rm", "-f", SANDBOX_CONTAINER], check=False, capture_output=True
+    )
+    if os.path.exists(HOST_SOCKET_PATH):
+        os.remove(HOST_SOCKET_PATH)
+    if os.path.exists(DATA_FILE):
+        os.remove(DATA_FILE)
+
+
+def custom_timer(timer: int) -> Callable:
+    def wrapper(func: Callable) -> Callable:
+        def count_time(*args: Any, **kwargs: Any) -> Any:
+            ...
+        return count_time
+    return wrapper
