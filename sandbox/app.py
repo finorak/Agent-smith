@@ -20,15 +20,17 @@ from .node_visitor import NodeVisitor
 from .sandbox_test import SandboxTest
 from .script import code_prompt
 from .settings import (
-    ALLOWED_DIRECTORIES,
     DATA_FILE,
     DOCKER_SOCKET_PATH,
     DOCKET_SOCKET_DIR,
-    EVAL_SCRIPT,
     HOST_SOCKET_DIR,
     SANDBOX_CONTAINER,
 )
-from .utils import build_tool_wrapper, cleanup, connection_handler
+from .utils import (
+    build_tool_wrapper,
+    cleanup,
+    connection_handler,
+)
 
 load_dotenv()
 
@@ -45,20 +47,18 @@ class Sandbox(SandboxConfig):
         mcp_url: str | None = None,
         mcp_stdio: str | None = None,
         agent: str | None = None,
-        eval_script: str | None = None
+        eval_script: str = "",
     ) -> None:
         super().__init__()
-        if not ALLOWED_DIRECTORIES:
-            ALLOWED_DIRECTORIES.extend(self.allowed_directories)
-        if Sandbox.WORKDIR not in ALLOWED_DIRECTORIES:
-            ALLOWED_DIRECTORIES.append(Sandbox.WORKDIR)
+        if Sandbox.WORKDIR not in self.allowed_directories:
+            self.allowed_directories.append(Sandbox.WORKDIR)
 
         self._image: str = image
         self._get_image(self._image)
         self._sandbox_tester: SandboxTest = SandboxTest(
             image=image, max_memory=self.max_memory_mb,
             max_execution_time_seconds=self.max_execution_time_seconds,
-            allowed_dirs=ALLOWED_DIRECTORIES,
+            allowed_dirs=self.allowed_directories,
         )
         self._node_visitor: NodeVisitor = NodeVisitor()
         tools = None
@@ -75,18 +75,18 @@ class Sandbox(SandboxConfig):
         self._mcp_url: str | None = mcp_url
         self._mcp_stdio: str | None = mcp_stdio
         self._tool_caller = None
+        self._thread: Any | threading.Thread = None
         if mcp_url:
             self._tool_caller = client_http.tool_caller
         elif mcp_stdio:
             self._tool_caller = client_cli.tool_caller
         self._process: subprocess.Popen | Any = None
         self._first_call: bool = True
-        self.eval_script: str | None = eval_script
-        if self.eval_script is not None:
-            EVAL_SCRIPT.append(self.eval_script)
+        self.eval_script: str = eval_script
         data: dict[str, Any] = {
-            "directories": ALLOWED_DIRECTORIES,
-            "eval_script": self.eval_script
+            "directories": self.allowed_directories,
+            "workdir": Sandbox.WORKDIR,
+            "eval_script": self.eval_script,
         }
         with open("data.json", mode="w", encoding="utf-8") as f:
             json.dump(data, fp=f, indent=4)
@@ -195,7 +195,12 @@ imporsts.
         except SyntaxError:
             return f"\nstdout: ''\nstderr: {traceback.format_exc()}\nstatus: 1"
         print("Executing...")
-        self._static_code_check(module)
+        try:
+            self._static_code_check(module)
+        except SandboxError as e:
+            return (
+                f"stdout: \nstderr: {e.error}.\nstatus: 1\n"
+            )
         runtime_imports: list[str] = self._sandbox_tester.runtime_code_checker(
             code, self._wrappers
         )
@@ -203,8 +208,8 @@ imporsts.
             module, runtime_imports
         )
         if non_authorized_imports:
-            raise SandboxError(
-                f"Use of non authorized imports: {non_authorized_imports}"
+            return (
+                f"stdout: \nstderr: Use of non authorized imports: {non_authorized_imports}.\nstatus: 1\n"
             )
         return self._run_execution(code)
 
@@ -262,10 +267,10 @@ imporsts.
 
     def _run_execution(self, code: str) -> str:
         event_start: threading.Event = threading.Event()
-        if self._process is None:
+        if self._process is None or not self._thread.is_alive():
             os.chmod(HOST_SOCKET_DIR, 0o711)
             start: float = time.perf_counter()
-            thread = threading.Thread(
+            self._thread = threading.Thread(
                 target=connection_handler,
                 args=(
                     lambda: self._handle_state(start),
@@ -276,7 +281,7 @@ imporsts.
                 ),
                 daemon=True,
             )
-            thread.start()
+            self._thread.start()
             if not event_start.wait(5):
                 raise RuntimeError("MCP server failed to connect.")
         cmd: list[str] = [
@@ -291,13 +296,18 @@ imporsts.
             "--pids-limit=64",
             f"--memory={self.max_memory_mb}m",
             f"--memory-swap={self.max_memory_mb}m",
-            "--user=65534:65534",
+            # "--user=65534:65534",
             "--ipc=private",
             "-v",
             f"{HOST_SOCKET_DIR}:{DOCKET_SOCKET_DIR}:rw",
         ]
-        for allowed_dir in ALLOWED_DIRECTORIES:
-            cmd.extend(["-v", allowed_dir])
+        for allowed_dir in self.allowed_directories:
+            cmd.extend(
+                [
+                    "-v" if allowed_dir != Sandbox.WORKDIR else "-w",
+                    allowed_dir
+                ]
+            )
         cmd.extend([self._image, "python", "-"])
         try:
             if self._process is None:
@@ -370,4 +380,9 @@ status: -1\n"""
             return "stdout: \nstderr: Timed out.\nstatus: 124"
         if isinstance(stdout, dict) and 'args' in stdout:
             stdout = stdout['args']
-        return f"stdout: {stdout}\nstderr: {stderr}\nstatus: {returncode}\n"
+        if isinstance(stdout, dict) and 'stdout' in stdout:
+            tmp = stdout
+            stdout = tmp['stdout']
+            stderr = tmp['stderr']
+            returncode = tmp['status']
+        return f"stdout: {str(stdout)[:3000]}\nstderr: {str(stderr)[:3000]}\nstatus: {returncode}\n"

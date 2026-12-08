@@ -11,7 +11,7 @@ from sandbox.settings import SANDBOX_CONTAINER
 mcp = FastMCP("MBPP TOOLS")
 
 
-def get_container() -> Container:
+def _get_container() -> Container:
     client = docker.from_env()
     container = client.containers.get(SANDBOX_CONTAINER)
     return container
@@ -19,13 +19,24 @@ def get_container() -> Container:
 
 @mcp.tool()
 def run_tests(code: str, tests: list[str]) -> dict[str, Any]:
-    """Run a candidate solution against the given test assertions.
+    """Execute candidate Python code against test assertions in an isolated runner.
 
-    It returns a JSON string with a success boolean (whether \
-all assertions passed) and an output field.
+    Use this tool to verify whether a candidate implementation passes a set of
+    assertions before finalizing a solution.
+
+    Args:
+        code: Candidate Python source code to evaluate.
+        tests: List of Python test statements or assertions (for example,
+            ["assert add(1, 2) == 3"]) executed after `code`.
+
+    Returns:
+        A JSON-encoded object string with:
+        - success (bool): True if `code` ran and all assertions passed;
+          False if execution failed or any assertion failed.
+        - output (str): Captured stdout/stderr or failure/error details.
     """
 
-    def get_success_count(assertion_response: dict[str, str]) -> int:
+    def _get_success_count(assertion_response: dict[str, str]) -> int:
         counter: int = 0
         for value in assertion_response.values():
             if value is True:
@@ -75,7 +86,7 @@ print(res)
         "__TEST__", repr(assertion_str_wrapper)
     )
     try:
-        container = get_container()
+        container = _get_container()
         task = container.exec_run(
             cmd=["python", "-c", python_code_stream],
             demux=True
@@ -92,7 +103,7 @@ print(res)
             raise ValueError(stderr)
         return {
             "success": (
-                get_success_count(assertion_response) >= len(tests)
+                _get_success_count(assertion_response) >= len(tests)
                 if isinstance(assertion_response, dict) else "Uknown"
             ),
             "output": assertion_response,
