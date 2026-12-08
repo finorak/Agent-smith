@@ -158,7 +158,7 @@ for idx in range(start_idx, end_idx):
 def run_command(command: str, workdir: str = os.environ.get("TEST_BED", "/testbed")) -> dict[str, Any] | Any:
     """Execute a shell command in a specified directory and return its output.
 
-    Runs the command in a shell environment rooted at `cwd`. Use this for build,
+    Runs the command in a shell environment rooted at `workdir`. Use this for build,
     test, inspection, or CLI tasks when dedicated file or search tools are not
     sufficient. Commands can modify files, system state, or external resources,
     so verify targets and prefer non-interactive flags.
@@ -574,6 +574,8 @@ except Exception as e:
 @mcp.tool()
 def run_tests() -> Any:
     """Execute the evaluation script and return benchmark or test results.
+
+    THIS TOOL IS PREFERED TO RUN TESTS.
 
     Runs the configured evaluation harness to score outputs, models, or
     tasks. Use this after making changes or generating artifacts that need
