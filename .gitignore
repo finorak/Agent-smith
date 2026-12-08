@@ -12,3 +12,6 @@ wheels/
 .env
 sandbox_bak
 test/
+test.py
+swebench.json
+mbpp.json
