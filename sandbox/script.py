@@ -16,7 +16,7 @@ def send_request(tool_name: str, kwargs) -> Any:
     request: dict[str, Any] = {
         "name": tool_name,
         "args": kwargs,
-        'reponse': None
+        'response': None
     }
     # Quiting because we already found all the value we need.
     if request['name'] == 'final_answer':
@@ -28,9 +28,16 @@ def send_request(tool_name: str, kwargs) -> Any:
         encoded_data: str = json.dumps(request) + "\\n"
 
         client.sendall(encoded_data.encode("utf-8"))
-        response = client.recv(1024)
-        client.close()
-    response_value: Any = response.decode()
+        chunks: list[Any] = []
+        while True:
+            chunk = client.recv(4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            if b'\\n' in chunk:
+                break
+    response = b"".join(chunks)
+    response_value: Any = response.decode("utf-8").strip()
     try:
         filtered_data = json.loads(response.decode())
     except Exception:

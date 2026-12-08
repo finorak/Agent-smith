@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -37,12 +39,12 @@ class SandboxConfig(BaseModel):
         default_factory=lambda: ["/testbed", "/tmp/agent"]
     )
     max_execution_time_seconds: int = 30
-    max_memory_mb: int = 50
+    max_memory_mb: int = 512
 
 
 class SandboxError(Exception):
-    def __init__(self, *args: object) -> None:
-        super().__init__(*args)
+    def __init__(self, error: Any) -> None:
+        self.error = error
 
 
 class FinalAnswer(Exception):

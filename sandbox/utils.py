@@ -12,7 +12,6 @@ from typing import Any
 
 from mcp import Tool
 
-from .models import FinalAnswer
 from .settings import DATA_FILE, HOST_SOCKET_PATH, SANDBOX_CONTAINER
 
 
@@ -73,8 +72,6 @@ def handle_connection(
 ) -> None:
     with conn.makefile("r", encoding="utf-8") as reader:
         for line in reader:
-            if not handle_state():
-                break
             request = json.loads(line.strip())
             if mcp_stdio:
                 mcp_result = asyncio.run(
@@ -118,12 +115,12 @@ with the mcp server as the docker call for an mcp tool
         os.remove(HOST_SOCKET_PATH)
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-            server.settimeout(5)
+            # server.settimeout(5)
             server.bind(HOST_SOCKET_PATH)
             os.chmod(HOST_SOCKET_PATH, 0o666)
             server.listen(1)
             event_start.set()
-            while handle_state():
+            while True:
                 try:
                     conn, _addr = server.accept()
                 except socket.timeout:
@@ -154,3 +151,8 @@ def custom_timer(timer: int) -> Callable:
             ...
         return count_time
     return wrapper
+
+
+def reduce_output_token(string: str | Any) -> str:
+    string = string[:2000]
+    return string

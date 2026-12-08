@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import time
 from enum import Enum
 from typing import Any, Type
@@ -147,6 +148,10 @@ class LLM:
                     if self.history[index].get("role") == "user":
                         self.history.pop(index)
                         break
+                retries += 1
+                continue
+            if status == 400:
+                self.history.append({"role": "user", "content": json.dumps(response.json())})
                 retries += 1
                 continue
             if status != 200:

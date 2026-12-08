@@ -7,6 +7,7 @@ _This project has been part of the 42 curriculum made by, irraheri, mrazakam, fi
   - [Description](#description)
   - [Resource](#resource)
   - [Sandbox](#sandbox)
+  - [MODELS](#models)
 <!--toc:end-->
 
 ## Description
@@ -34,6 +35,9 @@ Description will be here
 - [Catch exception raised by another thread](https://stackoverflow.com/questions/2829329/catch-a-threads-exception-in-the-caller-thread)
 - [Docker exec](https://docs.docker.com/reference/cli/docker/container/exec/)
 - [Docker forcefully remove container](https://labex.io/tutorials/docker-how-to-forcefully-remove-docker-container-418046)
+- [Reduce Input Tokens](https://compresr.ai/blog/reduce-input-tokens-cut-llm-costs)
+- [How swebench changed the way we test AI coders](https://www.youtube.com/watch?v=uamd4C7AFXo)
+- [Nvidia NIM free API key](https://www.youtube.com/watch?v=Yp9oQYl2KoQ)
 
 ## Sandbox
 
