@@ -2,7 +2,7 @@ import json
 from typing import Any, Iterable
 
 from mcp_types import Tool
-from _models_public import MBPPTaskInput, SWEBenchTaskInput
+from orchestrator._models_public import MBPPTaskInput, SWEBenchTaskInput
 
 
 MBPP_SYSTEM_PROMPT = """
@@ -68,6 +68,9 @@ Repository & runtime rules:
 - Respect the sandbox boundary: sandbox code may only use allowed imports and directories, separate from MCP tool execution.
 - Budgets: at most 30 iterations, 300,000 cumulative input tokens, 10,000 cumulative output tokens, and the task timeout. Plan reads and edits to conserve tokens.
 
+IMPORTANT:
+DO NOT REVERIFY IF CHANGE WAS MADE WHEN YOU CALLED THE TOOL THAT CHANGE FILES IF IT SUCCED. IF IT DOES IT ALWAYS HAD MODIFIED THE FILE.
+
 Completion sequence:
 get_patch() returns the authoritative patch from the repository. Do not write a diff string by hand, do not quote get_patch(), and do not wrap final_answer(...) in print(...).
 
@@ -75,14 +78,29 @@ get_patch() returns the authoritative patch from the repository. Do not write a 
    <code>print(get_patch())</code>
 2. Submit using the unquoted function call get_patch():
    <code>
-   final_answer(answer=get_patch())
+   final_answer(answer=patch)
    </code>
 
-final_answer is a sandbox built-in with signature final_answer(answer: str) (not an MCP tool). Always call final_answer(answer=get_patch()) directly without quotes around get_patch().
+final_answer is a sandbox built-in with signature final_answer(answer=<patch>) (not an MCP tool). Always call final_answer(answer=<patch>) directly without quotes around get_patch().
 """
 
 
 def build_dynamic_manual(tools: Iterable[Tool] | None) -> str:
+    """Build a Markdown section describing dynamically discovered MCP tools.
+
+    Collects each tool's name, description, and input schema into a list of
+    dictionaries and serializes them as pretty-printed JSON, prefixed with a
+    ``## Dynamically discovered MCP tools`` heading.
+
+    Args:
+        tools: An iterable of tool objects (each expected to expose optional
+            ``name``, ``description``, and ``input_schema`` attributes), or
+            ``None``.
+
+    Returns:
+        A Markdown string documenting the tools, or an empty string if no
+        tools (or no named tools) are provided.
+    """
     if not tools:
         return ""
     entries = []
@@ -91,13 +109,32 @@ def build_dynamic_manual(tools: Iterable[Tool] | None) -> str:
         description = getattr(tool, "description", "")
         schema = getattr(tool, "input_schema", None)
         if name:
-            entries.append({"name": name, "description": description, "parameters": schema or {}})
+            entries.append(
+                {
+                    "name": name,
+                    "description": description,
+                    "parameters": schema or {}
+                }
+                )
     if not entries:
         return ""
-    return "\n## Dynamically discovered MCP tools\n" + json.dumps(entries, indent=2)
+    return "\n## Dynamically discovered MCP tools\n" + json.dumps(entries,
+                                                                  indent=2)
 
 
 def mbpp_user_prompt(_input: MBPPTaskInput) -> str:
+    """Build the user prompt for an MBPP task.
+
+    Renders the task ID, task definition, required function signature, test
+    imports, and public tests into a formatted prompt instructing the model
+    to implement and validate the required function.
+
+    Args:
+        _input: The MBPP task input containing the task metadata.
+
+    Returns:
+        The formatted user prompt string.
+    """
     return f"""
 Task ID: {_input.task_id}
 
@@ -113,11 +150,24 @@ Test imports:
 Public tests:
 {chr(10).join(_input.test_list) if _input.test_list else "(none)"}
 
-Implement the required function and validate it through the provided assertions.
+Implement the required function and validate it through
+the provided assertions.
 """
 
 
 def swebench_user_prompt(_input: SWEBenchTaskInput) -> str:
+    """Build the user prompt for a SWE-bench task.
+
+    Renders the repository, Docker image, problem statement, hints, and
+    evaluation script into a formatted prompt instructing the model to
+    resolve the issue, run tests, and submit the final Git patch.
+
+    Args:
+        _input: The SWE-bench task input containing the task metadata.
+
+    Returns:
+        The formatted user prompt string.
+    """
     hints = _input.hints_text or "No additional hints provided."
     return f"""
 # SWE-bench Task
@@ -135,12 +185,28 @@ Evaluation script:
 ```bash
 {_input.eval_script}
 ```
-
-Resolve the issue, run relevant tests, and call final_answer(get_patch()) with the final Git patch.
+Resolve the issue, run relevant tests, and call final_answer(get_patch()) with
+the final Git patch.
 """
 
 
-def sys_prompter(_input: MBPPTaskInput | SWEBenchTaskInput, tools: Iterable[Any] | None = None) -> tuple[str, str]:
+def sys_prompter(_input: MBPPTaskInput | SWEBenchTaskInput,
+                 tools: Iterable[Any] | None = None) -> tuple[str, str]:
+    """Build the system and user prompts for a given task.
+
+Selects the appropriate system prompt (MBPP or SWE-bench) based on the
+task input type, appends any dynamically discovered MCP tool
+documentation, and pairs it with the corresponding user prompt.
+
+Args:
+_input: The task input, either an :class:MBPPTaskInput or a
+:class:SWEBenchTaskInput.
+tools: An optional iterable of MCP tools to document dynamically in
+the system prompt.
+
+Returns:
+A tuple (system_prompt, user_prompt).
+"""
     if isinstance(_input, MBPPTaskInput):
         manual = build_dynamic_manual(tools)
         return (MBPP_SYSTEM_PROMPT + manual, mbpp_user_prompt(_input))

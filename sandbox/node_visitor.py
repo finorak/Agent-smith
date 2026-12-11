@@ -1,6 +1,5 @@
 """
-Module used to identify if the program is safe to use or not
-by using a simple AST check.
+Module to check imports from source code.
 """
 
 import ast
@@ -9,11 +8,19 @@ from typing import Any
 
 
 class NodeVisitor(ast.NodeVisitor):
-    """Node Visitor to form our tree.
-
+    """AST visitor that collects every module referenced by import statements.
 
     Given a code source, we run an AST checker on it
     to verify if the code is safe to use or not.
+
+    The visitor accumulates imported module names into :attr:`imports`. Plain
+    ``import`` statements contribute the imported module name (e.g. ``os``
+    for ``import os``), while ``from ... import ...`` statements contribute
+    the module name prefixed to each imported symbol
+    (e.g. ``os.path`` for ``from os import path``).
+
+    Attributes:
+        imports: Set of dotted module names collected during traversal.
     """
 
     def __init__(self) -> None:
@@ -25,6 +32,9 @@ class NodeVisitor(ast.NodeVisitor):
 
         Given a node, we extract all import statement
         from it.
+
+        Each imported name is added to :attr:`imports`, then traversal
+        continues with :meth:`ast.NodeVisitor.generic_visit`.
 
         Args:
             node (ast.Import): the node to traverse.
@@ -39,6 +49,10 @@ class NodeVisitor(ast.NodeVisitor):
 
         Given a node, we extract all relative import statement
         from it.
+
+        Each imported symbol is combined with the source module name
+        (``"<module>.<name>"``) and added to :attr:`imports`, then traversal
+        continues with :meth:`ast.NodeVisitor.generic_visit`.
 
         Args:
             node (ast.Import): the node to traverse.

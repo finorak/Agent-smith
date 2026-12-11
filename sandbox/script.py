@@ -1,5 +1,33 @@
 def code_prompt(code: str, wrappers: dict[str, str], ipc_path: str) -> str:
-    """Bootstrap code to run inside docker."""
+    """Bootstrap code to run inside docker.
+
+    Builds the full Python source that is executed inside the sandbox
+    container. The generated program:
+
+    - Restricts the available builtins to a safe allowlist
+      (``safe_builtins``), including type constructors, common builtins,
+      a few exception types, and ``__import__``.
+    - Defines ``send_request``, which forwards tool invocations to the host
+      over a Unix domain socket located at ``ipc_path`` and returns the host's
+      response (parsed with :func:`ast.literal_eval` when possible). Calls to
+      the special ``final_answer`` tool short-circuit by printing the request
+      and exiting.
+    - Injects the given ``wrappers`` (MCP tool wrapper functions) into the
+      execution namespace via ``exec``.
+    - Injects and executes the user-supplied ``code`` in the same namespace.
+
+    Args:
+        code: The user's Python source code to execute.
+        wrappers: Mapping of tool wrapper names to their source code. The
+            wrapper sources are concatenated and executed in the namespace so
+            the user code can call the corresponding tools.
+        ipc_path: Filesystem path of the Unix domain socket used to
+            communicate with the host.
+
+    Returns:
+        The complete bootstrap source code as a string, ready to be passed to
+        the container's Python interpreter.
+    """
     code_stream: str = """
 import ast
 import json
@@ -138,6 +166,29 @@ exec(__PLACEHOLDER__, namespace)
 
 
 def code_audit(code: str, wrappers: dict[str, str]) -> str:
+    """
+    Build an instrumented version of ``code`` that logs runtime imports.
+
+    Wraps the user code with a custom ``__import__`` hook that prints a line
+    of the form ``__SANDBOXIMPORT__:<module>`` to stderr for every module
+    imported from the user's file (identified by the ``<user_code>``
+    filename). This output is later parsed by
+    :meth:`SandboxTest.runtime_code_checker` to enforce the import allowlist.
+
+    Note:
+        The current implementation does not actually use the ``wrappers``
+        argument; it is kept for signature compatibility with
+        :func:`code_prompt`.
+
+    Args:
+        code: The user's Python source code to instrument.
+        wrappers: Mapping of tool wrapper names to their source code.
+            Currently unused, accepted for interface consistency.
+
+    Returns:
+        A Python source string that, when executed, sets up the import
+        logger and runs ``code``.
+    """
     code_stream = """
 import builtins as _builtins
 import sys as _sys

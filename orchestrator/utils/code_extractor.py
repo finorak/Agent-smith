@@ -8,6 +8,20 @@ import xml.etree.ElementTree as ET
 
 @dataclass
 class ExtractionResult:
+    """Result of attempting to extract code from LLM output.
+
+    Attributes:
+        success: Whether extraction succeeded and the code is valid Python.
+        code: The extracted code, or ``None`` if extraction failed.
+        format: The detected format (e.g. ``"python"``, ``"hermes"``,
+            ``"xml"``, ``"react"``, ``"tag"``, ``"multiple"``, or
+            ``"unknown"``).
+        status: A short status string (e.g. ``"success"``, ``"empty"``,
+            ``"malformed"``, ``"no_code"``, ``"ambiguous"``).
+        error: A human-readable error message, or ``None`` on success.
+        raw_output: The original LLM output that was processed.
+    """
+
     success: bool
     code: Optional[str]
     format: str
@@ -16,8 +30,25 @@ class ExtractionResult:
     raw_output: str = ""
 
 
-
 def extract_xml(text: str) -> list[str]:
+    """Extract XML ``<invoke>`` tool calls from text.
+
+    Finds all ``<invoke>...</invoke>`` blocks, parses each as XML, validates
+    the tool name and parameters, and converts each tool call into a Python
+    function-call string.
+
+    Args:
+        text: The text to search for XML tool calls.
+
+    Returns:
+        A list of Python code strings, one per tool call.
+
+    Raises:
+        ValueError: If the XML is malformed, the root element is not
+            ``invoke``, the tool name or a parameter name is invalid, a
+            parameter is duplicated, a parameter is nested, or a parameter
+            value is missing.
+    """
 
     results = []
 
@@ -70,6 +101,23 @@ def extract_xml(text: str) -> list[str]:
 
 
 def tool_call_to_python(data: dict) -> str:
+    """Convert a tool-call dictionary into a Python function-call string.
+
+    Validates the tool name and argument names, builds ``result = name(...)``
+    with keyword arguments, and verifies the generated code parses as valid
+    Python.
+
+    Args:
+        data: A dictionary with a ``"name"`` key (string) and an
+            ``"arguments"`` key (dictionary of argument names to values).
+
+    Returns:
+        A string of the form ``result = name(arg1=..., arg2=...)``.
+
+    Raises:
+        ValueError: If the tool name is missing or invalid, the arguments
+            are not a dictionary, or any argument name is invalid.
+    """
     name = data.get("name")
     arguments = data.get("arguments")
 
@@ -100,8 +148,19 @@ def tool_call_to_python(data: dict) -> str:
 
     return code
 
+
 def extract_tag(text: str) -> list[str]:
-    # Providers may strip the closing tag when it is configured as a stop sequence.
+    """Extract code wrapped in ``<code>...</code>`` tags.
+
+    Matches ``<code>`` blocks and captures their inner content, tolerating
+    a missing closing tag by matching to the end of the text.
+
+    Args:
+        text: The text to search for ``<code>`` tags.
+
+    Returns:
+        A list of the raw code strings found inside each ``<code>`` tag.
+    """
     pattern = r"<code>\s*(.*?)(?:\s*</code>|$)"
 
     matches = re.findall(pattern, text, re.DOTALL)
@@ -113,7 +172,25 @@ def extract_tag(text: str) -> list[str]:
 
     return results
 
+
 def extract_react(text: str) -> list[str]:
+    """Extract ReAct-style ``Action:`` / ``Action Input:`` tool calls.
+
+    Matches line-oriented ``Action: <name>`` followed by
+    ``Action Input: <json>`` blocks, parses the JSON arguments, and converts
+    each tool call into a Python function-call string.
+
+    Args:
+        text: The text to search for ReAct tool calls.
+
+    Returns:
+        A list of Python code strings, one per tool call.
+
+    Raises:
+        ValueError: If the tool name is invalid, the arguments are not a
+            JSON object, or the JSON cannot be parsed (propagated from
+            ``tool_call_to_python`` / ``json.loads``).
+    """
 
     pattern = (
         r"(?m)^Action:\s*([A-Za-z_]\w*)\s*\r?\n"
@@ -139,6 +216,22 @@ def extract_react(text: str) -> list[str]:
 
 
 def extract_hermes(text: str) -> list[str]:
+    """Extract Hermes-style ``<tool_call>`` JSON tool calls.
+
+    Finds all ``<tool_call>...</tool_call>`` blocks, parses each as JSON, and
+    converts each tool call into a Python function-call string.
+
+    Args:
+        text: The text to search for Hermes tool calls.
+
+    Returns:
+        A list of Python code strings, one per tool call.
+
+    Raises:
+        ValueError: If the JSON is invalid or the tool call data is
+            malformed (propagated from ``json.loads`` /
+            ``tool_call_to_python``).
+    """
     pattern = r"<tool_call>\s*(.*?)\s*</tool_call>"
 
     matches = re.findall(pattern, text, re.DOTALL)
@@ -160,6 +253,15 @@ def extract_python_blocks(text: str) -> list[str]:
       - ```python ... ```
       - ``` ... ``` (only if valid Python)
       - <end_code> termination marker
+
+    Args:
+        text: The text to search for Markdown Python code blocks.
+
+    Returns:
+        A list of code snippets. Fenced blocks explicitly marked ``python``
+        are always included; unlabeled fenced blocks are included only if
+        their contents parse as valid Python. Any ``<end_code>`` marker
+        inside a block truncates the snippet at that point.
     """
 
     pattern = r"```(python)?[ \t]*\r?\n(.*?)```"
@@ -187,6 +289,15 @@ def extract_python_blocks(text: str) -> list[str]:
 
 
 def is_valid_python(code: str) -> bool:
+    """Check whether a string parses as valid Python code.
+
+    Args:
+        code: The source code to validate.
+
+    Returns:
+        ``True`` if the code parses without a ``SyntaxError``, otherwise
+        ``False``.
+    """
     try:
         ast.parse(code)
         return True
@@ -195,14 +306,50 @@ def is_valid_python(code: str) -> bool:
 
 
 class CodeExtractor:
+    """Extract and validate Python code from various LLM output formats.
+
+    Detects and parses multiple tool-call / code-block conventions (Python
+    Markdown fences, Hermes JSON, XML ``<invoke>``, ReAct, and ``<code>``
+    tags), converting any tool calls into executable Python statements and
+    validating the result.
+    """
 
     def extract_code(self, llm_output: str) -> str:
+        """Extract code from LLM output, returning an empty string on failure.
+
+        Convenience wrapper around :meth:`extract_code_info` that discards
+        metadata and returns only the extracted code (or ``""`` if
+        extraction failed).
+
+        Args:
+            llm_output: The raw text produced by the LLM.
+
+        Returns:
+            The extracted Python code, or an empty string if none could be
+            extracted.
+        """
         extracted = self.extract_code_info(llm_output).code
         if extracted is not None:
             return extracted
         return ""
 
     def extract_code_info(self, llm_output: str) -> ExtractionResult:
+        """Detect, extract, and validate code from LLM output.
+
+        Tries each supported format in turn (Python Markdown, Hermes JSON,
+        XML ``<invoke>``, ReAct, and ``<code>`` tags). Returns a detailed
+        :class:`ExtractionResult` describing success or the reason for
+        failure. Only one recognized format is allowed; multiple matches
+        are reported as ambiguous. The final extracted code is validated
+        with ``ast.parse``.
+
+        Args:
+            llm_output: The raw text produced by the LLM.
+
+        Returns:
+            An :class:`ExtractionResult` with the extracted code (on
+            success) or error details (on failure).
+        """
         if not llm_output or not llm_output.strip():
             return ExtractionResult(
                 success=False,
@@ -332,7 +479,3 @@ class CodeExtractor:
             error=None,
             raw_output=llm_output
         )
-
-
-if __name__ == "__main__":
-    print(CodeExtractor().extract_code("""here are several ways to sort a list in Python. Here are a few common methods:\n\n### 1. Using the Built-in `sort()` Method\n\nThe `sort()` method sorts the list in-place, meaning it modifies the original list. It returns `None`.\n\n```python\nmy_list = [3, 1, 2, 4]\nmy_list.sort()\nprint(my_list)  # [1, 2, 3, 4]\n```\n\n### 2. Using the Built-in `sorted()` Function\n\nThe `sorted()` function returns a new sorted list and leaves the original list unchanged.\n\n```python\nmy_list = [3, 1, 2, 4]\nsorted_list = sorted(my_list)\nprint(sorted_list)  # [1, 2, 3, 4]\nprint(my_list)  # [3, 1, 2, 4]\n```\n\n### 3. Sorting a List of Custom Objects\n\nIf you have a list of custom objects, you can sort it by defining a comparison function or a key function.\n\n```python\nclass Person:\n    def __init__(self, name, age):\n        self.name = name\n        self.age = age\n\n    def __repr__(self):\n        return f\"{self.name}, {self.age}\"\n\npeople = [Person(\"John\", 30), Person(\"Alice\", 25), Person(\"Bob\", 40)]\npeople.sort(key=lambda x: x.age)\nprint(people)  # [Person('Alice', 25), Person('John', 30), Person('Bob', 40)]\n```\n\n### 4. Sorting a List of Dictionaries\n\nIf you have a list of dictionaries, you can sort it by defining a key function.\n\n```python\npeople = [\n    {\"name\": \"John\", \"age\": 30},\n    {\"name\": \"Alice\", \"age\": 25},\n    {\"name\": \"Bob\", \"age\": 40}\n]\npeople.sort(key=lambda x: x[\"age\"])\nprint(people)  # [{'name': 'Alice', 'age': 25}, {'name': 'John', 'age': 30}, {'name': 'Bob', 'age': 40}]\n```\n\n### 5. Sorting a List of Tuples\n\nIf you have a list of tuples, you can sort it by defining a key function.\n\n```python\npeople = [\n    (\"John\", 30),\n    (\"Alice\", 25),\n    (\"Bob\", 40)\n]\npeople.sort(key=lambda x: x[1])\nprint(people)  # [('Alice', 25), ('John', 30), ('Bob', 40)]\n```\n\n### 6. Sorting a List of Custom Objects with Multiple Attributes\n\nIf you have a list of custom objects with multiple attributes, you can sort it by defining a key function that returns a tuple.\n\n```python\nclass Person:\n    def __init__(self, name, age, city):\n        self.name = name\n        self.age = age\n        self.city = city\n\n    def __repr__(self):\n        return f\"{self.name}, {self.age}, {self.city}\"\n\npeople = [\n    Person(\"John\", 30, \"New York\"),\n    Person(\"Alice\", 25, \"Los Angeles\"),\n    Person(\"Bob\", 40, \"Chicago\")\n]\npeople.sort(key=lambda x: (x.city, x.age))\nprint(people)  # [Person('Alice', 25, 'Los Angeles'), Person('John', 30, 'New York'), Person('Bob', 40, 'Chicago')]\n```"""))

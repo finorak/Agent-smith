@@ -1,5 +1,4 @@
 import getpass
-from typing import Any
 
 USERNAME = getpass.getuser()
 
