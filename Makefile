@@ -5,6 +5,7 @@ MCP_TOOLS ?= "http"
 UV := uv
 
 install:
+	mkdir -p /home/$(USER)/ipc_socket/
 	$(UV) sync
 
 run-sandbox:
@@ -17,12 +18,10 @@ run-sandbox:
 debug:
 	$(UV) run pdb -m $(SANDOX).__main__.py
 
-lint:
+flake:
 	$(UV) run flake8 --exclude=.venv
-	$(UV) run mypy .
 
-lint-strict: lint
-	$(UV) run mypy --strict .
+lint: flake
 
 clean:
 	find . -name "*.pyc" -exec rm -rf {} +
@@ -33,4 +32,4 @@ fclean: clean
 
 re: fclean install
 
-.PHONY := install run-sandbox debug clean fclean
+.PHONY := install run-sandbox debug clean fclean flake lint

@@ -12,6 +12,20 @@ mcp = FastMCP("MBPP TOOLS")
 
 
 def _get_container() -> Container:
+    """
+    Retrieve the running sandbox Docker container.
+
+    Connects to the local Docker daemon and looks up the container identified
+    by :data:`SANDBOX_CONTAINER`.
+
+    Returns:
+        The :class:`docker.models.containers.Container` instance for the
+        sandbox container.
+
+    Raises:
+        docker.errors.NotFound: If the sandbox container does not exist.
+        docker.errors.DockerException: If the Docker daemon cannot be reached.
+    """
     client = docker.from_env()
     container = client.containers.get(SANDBOX_CONTAINER)
     return container
@@ -19,10 +33,18 @@ def _get_container() -> Container:
 
 @mcp.tool()
 def run_tests(code: str, tests: list[str]) -> dict[str, Any]:
-    """Execute candidate Python code against test assertions in an isolated runner.
+    """Execute candidate Python code against test assertions in an isolated
+    runner.
 
     Use this tool to verify whether a candidate implementation passes a set of
     assertions before finalizing a solution.
+
+    The candidate ``code`` and the joined test assertions are wrapped into a
+    small runner script that executes ``code`` first (recording any error),
+    then evaluates each test statement individually, collecting per-test
+    pass/fail results. The script is executed inside the sandbox container via
+    ``exec_run``, and its printed result is parsed with
+    :func:`ast.literal_eval`.
 
     Args:
         code: Candidate Python source code to evaluate.
@@ -37,6 +59,16 @@ def run_tests(code: str, tests: list[str]) -> dict[str, Any]:
     """
 
     def _get_success_count(assertion_response: dict[str, str]) -> int:
+        """
+        Count how many assertions succeeded.
+
+        Args:
+            assertion_response: Mapping from test index (or error key) to a
+                result value. Successful tests map to ``True``.
+
+        Returns:
+            The number of entries whose value is ``True``.
+        """
         counter: int = 0
         for value in assertion_response.values():
             if value is True:
@@ -116,6 +148,15 @@ print(res)
 
 
 def main() -> None:
+    """
+    Start the MBPP tools MCP server.
+
+    Reads the transport selection from the command line: if a single
+    positional argument ``"http"`` is provided, the server runs with the
+    streamable HTTP transport on port 8000; otherwise it runs with the
+    default (stdio) transport. If no argument is provided, a message is
+    printed to stderr and the server still starts with the default transport.
+    """
     #    HTTP!
     client_type: list[str] = sys.argv
     if len(client_type) != 2:
@@ -125,6 +166,6 @@ def main() -> None:
     else:
         mcp.run()
 
-        
+
 if __name__ == "__main__":
     main()

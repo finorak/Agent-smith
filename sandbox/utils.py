@@ -21,6 +21,10 @@ def parse_argument() -> argparse.Namespace:
     Given a consecutive argument, we parse it
     so that we can use it to configure our settings.
 
+    The parser defines a mutually exclusive group for the MCP transport
+    options (``--mcp-stdio`` and ``--mcp-server``), plus an optional
+    positional ``template`` argument.
+
     Returns:
         arguments (Namespace): the arguments we parsed.
     """
@@ -36,7 +40,18 @@ def parse_argument() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def get_template_from_input(file_name: str) -> dict[str, Any]:
+def get_template_from_input(file_name: str) -> Any:
+    """
+    Load a JSON template file and return its parsed content.
+
+    Args:
+        file_name: Path to a JSON file. If ``None``, an empty dict is
+            returned without touching the filesystem.
+
+    Returns:
+        The parsed JSON content (usually a dict), or an empty dict when
+        ``file_name`` is ``None``.
+    """
     if file_name is None:
         return {}
     with open(file_name, mode="r", encoding="utf-8") as f:
@@ -45,10 +60,25 @@ def get_template_from_input(file_name: str) -> dict[str, Any]:
 
 
 def build_tool_wrapper(tool_results: list[Tool]) -> dict[str, str]:
+    """
+    Generate Python wrapper functions for MCP tools.
+
+    For each tool in ``tool_results``, a small function is generated that
+    forwards its keyword arguments to ``send_request`` using the tool's name.
+    A special ``final_answer`` wrapper is always added so executed code can
+    signal a final answer and terminate the run.
+
+    Args:
+        tool_results: List of :class:`mcp.Tool` objects (or plain strings
+            used as tool names).
+
+    Returns:
+        A mapping from tool name to the source code of its wrapper function.
+    """
     tool_wrapper: dict[str, str] = {}
     for tool in tool_results:
         if isinstance(tool, Tool):
-            tool_name: str = tool.name  # type: ignore
+            tool_name: str = tool.name
         else:
             tool_name = tool
         wrapper: str = f"""
@@ -70,6 +100,24 @@ def handle_connection(
     mcp_stdio: str,
     tool_caller: Any,
 ) -> None:
+    """
+    Serve a single client connection on the IPC Unix socket.
+
+    Reads newline-delimited JSON requests from ``conn``, dispatches each one
+    to the appropriate MCP tool caller (stdio-based if ``mcp_stdio`` is set,
+    HTTP-based otherwise), and writes back the JSON-encoded result followed
+    by a newline. The function returns when the client closes the
+    connection.
+
+    Args:
+        conn: The accepted client socket.
+        handle_state: Callback used to determine whether processing should
+            continue. Passed through to the caller context.
+        mcp_url: URL of the HTTP MCP server, if any.
+        mcp_stdio: Command line of the stdio MCP server, if any.
+        tool_caller: The tool-calling coroutine function (either the stdio or
+            HTTP variant).
+    """
     with conn.makefile("r", encoding="utf-8") as reader:
         for line in reader:
             request = json.loads(line.strip())
@@ -103,11 +151,20 @@ def connection_handler(
     This will be lanched in a separate thread so that we can communicate \
 with the mcp server as the docker call for an mcp tool
 
+    The handler removes any stale socket file, binds a new Unix domain socket
+    at ``HOST_SOCKET_PATH``, listens for a single client at a time, and
+    serves each accepted connection via :func:`handle_connection`. The
+    ``event_start`` event is set once the socket is ready to accept
+    connections, so the caller knows when it is safe to proceed. The socket
+    file is removed in all cases on exit.
+
     Args:
-        server_url (str): where to socket is stored.
-        handle_state (Callable): function used to stop or continue tread
-        mcp_url (str): the url of the mcp server
-        tool_caller (Any): the function used to call the tool
+        handle_state: Callback used to determine whether processing should
+            continue.
+        mcp_url: URL of the HTTP MCP server, if any.
+        tool_caller: The tool-calling coroutine function.
+        mcp_stdio: Command line of the stdio MCP server, if any.
+        event_start: Event set once the socket is bound and listening.
     """
     # this ensure  that the socket conection we establish
     # is a fresh new one
@@ -126,18 +183,31 @@ with the mcp server as the docker call for an mcp tool
                 except socket.timeout:
                     continue
                 with conn:
-                    handle_connection(conn, handle_state, mcp_url, mcp_stdio, tool_caller)
+                    handle_connection(
+                        conn, handle_state, mcp_url, mcp_stdio, tool_caller)
     finally:
         if os.path.exists(HOST_SOCKET_PATH):
             os.remove(HOST_SOCKET_PATH)
 
 
 def cleanup(process: Any) -> None:
+    """
+    Best-effort cleanup of sandbox resources.
+
+    Stops and force-removes the sandbox Docker container (ignoring errors),
+    then deletes the IPC socket file and the ``data.json`` file if they
+    exist. The ``process`` argument is accepted for signature compatibility
+    with :func:`atexit.register` callers but is otherwise unused.
+
+    Args:
+        process: The sandbox subprocess, if any (currently unused).
+    """
     subprocess.run(
         ["docker", "stop", SANDBOX_CONTAINER], check=False, capture_output=True
     )
     subprocess.run(
-        ["docker", "rm", "-f", SANDBOX_CONTAINER], check=False, capture_output=True
+        ["docker", "rm", "-f", SANDBOX_CONTAINER], check=False,
+        capture_output=True
     )
     if os.path.exists(HOST_SOCKET_PATH):
         os.remove(HOST_SOCKET_PATH)
@@ -146,6 +216,20 @@ def cleanup(process: Any) -> None:
 
 
 def custom_timer(timer: int) -> Callable:
+    """
+    Decorator factory intended to time the wrapped function.
+
+    Note:
+        This is currently a stub: the returned decorator replaces the
+        wrapped function with ``count_time``, which does nothing (it returns
+        ``None``) and does not call ``func``. ``timer`` is unused.
+
+    Args:
+        timer: The timing value, in seconds (currently unused).
+
+    Returns:
+        A decorator that wraps a callable into ``count_time``.
+    """
     def wrapper(func: Callable) -> Callable:
         def count_time(*args: Any, **kwargs: Any) -> Any:
             ...
@@ -154,5 +238,16 @@ def custom_timer(timer: int) -> Callable:
 
 
 def reduce_output_token(string: str | Any) -> str:
+    """
+    Truncate a string (or stringifiable value) to at most 2000 characters.
+
+    Args:
+        string: The value to truncate. Non-string values are sliced as-is
+            after the function's own slicing, relying on the caller to pass
+            a string-like object.
+
+    Returns:
+        The first 2000 characters of ``string``.
+    """
     string = string[:2000]
     return string
