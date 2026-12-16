@@ -146,6 +146,7 @@ safe_builtins: dict[str, Any] = {
     "KeyError": builtins.KeyError,
     "ZeroDivisionError": builtins.ZeroDivisionError,
     "StopIteration": builtins.StopIteration,
+    "MemoryError": builtins.MemoryError,
 }
 
 namespace: dict[str, Any] = {"__builtins__": safe_builtins}
@@ -221,3 +222,31 @@ exec(USER_CODE, "<user_code>", "exec")
 """
 
     return code_stream.replace("USER_CODE", repr(code))
+
+def memory_limit_audit(max_memory: int) -> str:
+    """
+    Generate a Python script that enforces a memory limit on the process.
+
+    The generated script uses the `resource` module to set the process's
+    RLIMIT_AS (virtual address space) soft and hard limits to the specified
+    memory allowance.
+
+    Args:
+        max_memory: Maximum allowed virtual memory in megabytes.
+
+    Returns:
+        A Python script as a string that applies the configured memory limit.
+
+    Note:
+        RLIMIT_AS limits virtual address space, not necessarily physical
+        memory usage. This mechanism is platform-dependent and is primarily
+        supported on Unix-like operating systems.
+    """
+
+    script: str = """
+import resource
+mem_bytes = int("__PLACEHOLDER__") * 1024 * 1024
+
+resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+    """
+    return script.replace("__PLACEHOLDER__", str(max_memory))

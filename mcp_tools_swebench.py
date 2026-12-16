@@ -344,7 +344,7 @@ except Exception as e:
 
 
 @mcp.tool()
-def list_files(directory: str, pattern: str) -> Any:
+def list_files(directory: str, pattern: str = "*.py") -> Any:
     """List files matching a pattern within a directory.
 
     Searches `directory` for entries matching `pattern` (typically glob syntax
@@ -428,7 +428,7 @@ def list_files(directory: str, pattern: str) -> Any:
 
 
 @mcp.tool()
-def search_code(file_pattern: str, pattern: str) -> Any:
+def search_code(file_pattern: str, pattern: str = "*.py") -> Any:
     """Search for a text or regex pattern across matching files in the
     codebase.
 

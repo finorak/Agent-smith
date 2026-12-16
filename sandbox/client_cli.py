@@ -1,5 +1,6 @@
 import ast
 import subprocess
+import sys
 from typing import Any, TextIO, cast
 
 from mcp import ClientSession, StdioServerParameters
