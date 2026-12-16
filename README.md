@@ -217,6 +217,7 @@ make re
 - [Nvidia NIM free API key](https://www.youtube.com/watch?v=Yp9oQYl2KoQ)
 - [How to Force or Disable Tool Use](https://ai-tldr.dev/learn/llm-apis/function-calling/forcing-tool-use/)
 - [Ai Coding Agent Guardrails](https://dev.to/shivang_4857/ai-codingagent-guardrailshow-i-stopped-mine-from-running-rm-rf-387p)
+- [Python resources](https://docs.python.org/3/library/resource.html)
 
 ### AI Usage
 

@@ -41,7 +41,7 @@ def main() -> None:
     except RuntimeError as e:
         print(e, file=sys.stderr)
     except FinalAnswer as e:
-        print("final_answer:", e.answer)
+        print(e.answer)
     except Exception as e:
         print(e, file=sys.stderr)
     app.cleanup()

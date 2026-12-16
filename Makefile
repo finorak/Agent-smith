@@ -6,6 +6,8 @@ UV := uv
 
 install:
 	mkdir -p /home/$(USER)/ipc_socket/
+	cp mcp_tools_mbpp.py ..
+	cp mcp_tools_swebench.py ..
 	$(UV) sync
 
 run-sandbox:

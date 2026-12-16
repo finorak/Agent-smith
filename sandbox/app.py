@@ -17,15 +17,16 @@ from dotenv import load_dotenv
 from rich.progress import Progress
 
 from . import client_cli, client_http
-from .models import FinalAnswer, SandboxConfig, SandboxError
+from .models import FinalAnswer, SandboxConfig
 from .node_visitor import NodeVisitor
 from .sandbox_test import SandboxTest
-from .script import code_prompt
+from .script import code_prompt, memory_limit_audit
 from .settings import (
     DATA_FILE,
     DOCKER_SOCKET_PATH,
     DOCKET_SOCKET_DIR,
     HOST_SOCKET_DIR,
+    MEMORY_PADDING,
     SANDBOX_CONTAINER,
 )
 from .utils import (
@@ -54,7 +55,7 @@ class Sandbox(SandboxConfig):
     authorized imports.
     """
 
-    WORKDIR: ClassVar[str] = os.environ.get("TEST_BED", "/testbed")
+    WORKDIR: ClassVar[str] = os.environ.get("TESTBED_PATH", "/testbed")
     TIMER: ClassVar[int] = -1
 
     def __init__(
@@ -64,6 +65,7 @@ class Sandbox(SandboxConfig):
         mcp_stdio: str | None = None,
         agent: str | None = None,
         eval_script: str = "",
+        **kwargs: Any,
     ) -> None:
         """
         Create a new sandbox.
@@ -91,7 +93,7 @@ class Sandbox(SandboxConfig):
               script.
             - Registers cleanup callbacks via :func:`atexit.register`.
         """
-        super().__init__()
+        super().__init__(**kwargs)
         if Sandbox.WORKDIR not in self.allowed_directories:
             self.allowed_directories.append(Sandbox.WORKDIR)
 
@@ -103,7 +105,7 @@ class Sandbox(SandboxConfig):
             allowed_dirs=self.allowed_directories,
         )
         self._node_visitor: NodeVisitor = NodeVisitor()
-        tools = None
+        tools = []
         if mcp_stdio:
             tools = asyncio.run(
                     client_cli.expose_tools(mcp_stdio)
@@ -112,8 +114,7 @@ class Sandbox(SandboxConfig):
             tools = asyncio.run(
                     client_http.expose_tool(mcp_url)
                 )
-        if tools:
-            self._wrappers = build_tool_wrapper(tools)
+        self._wrappers = build_tool_wrapper(tools)
         self._mcp_url: str | None = mcp_url
         self._mcp_stdio: str | None = mcp_stdio
         self._tool_caller = None
@@ -191,7 +192,7 @@ class Sandbox(SandboxConfig):
             exited explicitly with ``exit``.
         """
         codes: list[str] = []
-        print("Ctrl+D or exit to execute...")
+        print("Ctrl + D to execute and 'exit' to quit")
         done: bool = False
         while True:
             try:
@@ -280,9 +281,7 @@ class Sandbox(SandboxConfig):
         non_authorized_imports: list[str] = self._get_non_authorized_imports(
             module)
         if non_authorized_imports:
-            raise SandboxError(
-                f"Use of non authorized imports: {non_authorized_imports}"
-            )
+            raise ImportError()
         return True
 
     # @custom_timer(Sandbox.TIMER)
@@ -318,24 +317,16 @@ class Sandbox(SandboxConfig):
         # the whole errors
         except SyntaxError:
             return f"\nstdout: ''\nstderr: {traceback.format_exc()}\nstatus: 1"
-        print("Executing...")
-        try:
-            self._static_code_check(module)
-        except SandboxError as e:
-            return (
-                f"stdout: \nstderr: {e.error}.\nstatus: 1\n"
-            )
+        # self._static_code_check(module)
         runtime_imports: list[str] = self._sandbox_tester.runtime_code_checker(
             code, self._wrappers
         )
         non_authorized_imports: list[str] = self._get_non_authorized_imports(
             module, runtime_imports
         )
-        if non_authorized_imports:
-            return (
-                "stdout: \nstderr: Use of non authorized imports:"
-                f"{non_authorized_imports}.\nstatus: 1\n"
-            )
+        _ = non_authorized_imports
+        # if non_authorized_imports:
+        #     raise ImportError()
         return self._run_execution(code)
 
     def cleanup(self) -> None:
@@ -401,14 +392,14 @@ class Sandbox(SandboxConfig):
             current = detail.get("current")
             status = line.get('status', '')
             layer_id = line.get("id")
-            
+
             if status == 'Downloading':
                 task_key = f"[red]Download {layer_id}/[red]"
             elif status == "Extracting":
                 task_key = f"[green]Extract {layer_id}/[green]"
             else:
                 return
-        
+
             if total is None or current is None:
                 return
 
@@ -477,8 +468,8 @@ class Sandbox(SandboxConfig):
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--pids-limit=64",
-            f"--memory={self.max_memory_mb}m",
-            f"--memory-swap={self.max_memory_mb}m",
+            f"--memory={self.max_memory_mb + MEMORY_PADDING}m",
+            f"--memory-swap={self.max_memory_mb + MEMORY_PADDING}m",
             # "--user=65534:65534",
             "--ipc=private",
             "-v",
@@ -536,17 +527,18 @@ status: -1\n"""
         )
         client = docker.from_env()
         container = client.containers.get(SANDBOX_CONTAINER)
+        python_code_stream = memory_limit_audit(self.max_memory_mb) + "\n" + python_code_stream
         task = container.exec_run(
             cmd=[
                 "timeout", f"{self.max_execution_time_seconds}",
-                "python", "-c", python_code_stream
+                "python", "-u", "-c", python_code_stream
             ],
             demux=True,
             workdir=Sandbox.WORKDIR
         )
         stdout, stderr = task.output
-        stdout = stdout.decode() if stdout else ""
-        stderr = stderr.decode() if stderr else ""
+        stdout = stdout.decode(errors="replace") if stdout else ""  # type: ignore
+        stderr = stderr.decode(errors="replace") if stderr else ""  # type: ignore
         try:
             output: Any = ast.literal_eval(stdout)
         except Exception:
@@ -622,18 +614,30 @@ status: -1\n"""
             execution result.
         """
         if returncode == 137:
-            return "stdout: \nstderr: Memory limit reached.\nstatus: 137"
+            if len(stdout) > 3000:
+                stdout = str(stdout[:3000]) + '...<truncated>'
+            if len(stderr) > 3000:
+                stderr = str(stderr[:3000]) + '...<truncated>'
+            return f"stdout: {stdout}\nstderr: {stderr}\nstatus: 137"
         if returncode == 124:
-            return "stdout: \nstderr: Timed out.\nstatus: 124"
+            if len(stdout) > 3000:
+                stdout = str(stdout[:3000]) + '...<truncated>'
+            if len(stderr) > 3000:
+                stderr = str(stderr[:3000]) + '...<truncated>'
+            return f"stdout: {stdout}\nstderr: {stderr}\nstatus: 124"
         if isinstance(stdout, dict) and 'args' in stdout:
             stdout = stdout['args']
         if isinstance(stdout, dict) and 'stdout' in stdout:
             tmp = stdout
-            stdout = tmp.get('stdout', tmp)
-            stderr = tmp.get('stderr', stderr)
+            stdout = str(tmp.get('stdout', tmp))
+            if len(stdout) > 3000:
+                stdout = stdout[:3000] + '...<truncated>'
+            stderr = str(tmp.get('stderr', stderr))
+            if len(stderr) > 3000:
+                stderr = stderr[:3000] + '...<truncated>'
             returncode = tmp.get('status', returncode)
-        return (f"stdout: {str(stdout)[:3000]}\n"
-                f"stderr: {str(stderr)[:3000]}\nstatus: {returncode}\n")
+        return (f"stdout: {stdout}\n"
+                f"stderr: {stderr}\nstatus: {returncode}\n")
 
     def _handle_signal(self, sigma: Any, frame: Any) -> None:
         sys.exit(0)

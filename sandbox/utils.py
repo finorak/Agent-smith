@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 
@@ -86,7 +87,7 @@ def {tool_name}(**kwargs):
     return send_request("{tool_name}", kwargs)
         """
         tool_wrapper[tool_name] = wrapper
-    tool_wrapper["final_answer"] = """\\
+    tool_wrapper["final_answer"] = """
 def final_answer(answer):
     return send_request("final_answer", {"answer": answer})
     """
@@ -136,7 +137,10 @@ def handle_connection(
                         request=request
                     )
                 )
-            conn.sendall((json.dumps(mcp_result) + "\n").encode("utf-8"))
+            try:
+                conn.sendall((json.dumps(mcp_result) + "\n").encode("utf-8"))
+            except Exception as e:
+                print(e, file=sys.stderr)
 
 
 def connection_handler(
